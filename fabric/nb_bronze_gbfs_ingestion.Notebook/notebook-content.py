@@ -57,8 +57,10 @@ BRONZE_ROOT = Path("/lakehouse/default/Files/bronze/gbfs")
 SILVER_ROOT = Path("/lakehouse/default/Files/silver")
 STATE_PATH = SILVER_ROOT / "_incremental_state.json"
 
+
 def report_snapshot(path):
     print(f"Processing: {path.parent.parent.name} / {path.parent.name}")
+
 
 silver_files = incremental_raw_to_silver(
     raw_root=BRONZE_ROOT,

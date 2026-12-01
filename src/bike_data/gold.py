@@ -327,14 +327,12 @@ def _index(
     for identifier_value, candidates in rows_by_identifier.items():
         candidates.sort(key=lambda row: row["observed_at"])
 
-        timestamps = [
-            row["observed_at"]
-            for row in candidates
-        ]
+        timestamps = [row["observed_at"] for row in candidates]
 
         result[identifier_value] = (timestamps, candidates)
 
     return result
+
 
 def _nearest_timestamp_index(
     observed_at: datetime,
@@ -357,22 +355,16 @@ def _nearest_timestamp_index(
         candidate_indices.append(position)
 
     distances = [
-        (index, abs(timestamps[index] - observed_at))
-        for index in candidate_indices
+        (index, abs(timestamps[index] - observed_at)) for index in candidate_indices
     ]
 
-    nearest_distance = min(
-        distance
-        for _, distance in distances
-    )
+    nearest_distance = min(distance for _, distance in distances)
 
     if nearest_distance > TEMPORAL_JOIN_TOLERANCE:
         raise ValueError(tolerance_error)
 
     nearest_indices = [
-        index
-        for index, distance in distances
-        if distance == nearest_distance
+        index for index, distance in distances if distance == nearest_distance
     ]
 
     if len(nearest_indices) > 1:
@@ -389,9 +381,7 @@ def _required_snapshot(index, key, table_name):
     indexed = index.get(key[0])
 
     if indexed is None:
-        raise ValueError(
-            f"missing temporal foreign key in {table_name}: {key}"
-        )
+        raise ValueError(f"missing temporal foreign key in {table_name}: {key}")
 
     timestamps, candidates = indexed
 
@@ -401,13 +391,10 @@ def _required_snapshot(index, key, table_name):
         tolerance_error=(
             f"temporal foreign key outside tolerance in {table_name}: {key}"
         ),
-        ambiguous_error=(
-            f"ambiguous temporal foreign key in {table_name}: {key}"
-        ),
+        ambiguous_error=(f"ambiguous temporal foreign key in {table_name}: {key}"),
     )
 
     return candidates[match_index]
-
 
 
 def _local_time_fields(observed_at: datetime) -> dict[str, Any]:
@@ -509,13 +496,10 @@ def _nearest_observation(observed_at, candidates):
         tolerance_error=(
             f"free-bike observation outside system tolerance: {observed_at}"
         ),
-        ambiguous_error=(
-            f"ambiguous system observation for free-bike: {observed_at}"
-        ),
+        ambiguous_error=(f"ambiguous system observation for free-bike: {observed_at}"),
     )
 
     return candidates[match_index]
-
 
 
 def _sort_row(row):

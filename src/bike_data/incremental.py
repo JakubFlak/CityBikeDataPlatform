@@ -1,4 +1,3 @@
-
 """Restartable incremental processing for the local Raw, Silver, and Gold layers."""
 
 import hashlib
@@ -114,9 +113,7 @@ def incremental_raw_to_silver(
     # Preserve the existing initialization behavior: create any missing
     # Silver files, even when there are no new Raw snapshots.
     missing_tables = {
-        name
-        for name in SILVER_TABLES
-        if not (silver_root / f"{name}.parquet").exists()
+        name for name in SILVER_TABLES if not (silver_root / f"{name}.parquet").exists()
     }
 
     tables_to_write = affected_tables | missing_tables
@@ -128,9 +125,7 @@ def incremental_raw_to_silver(
             if table_name not in tables_to_write:
                 continue
 
-            existing = _read_existing(
-                silver_root / f"{table_name}.parquet"
-            )
+            existing = _read_existing(silver_root / f"{table_name}.parquet")
 
             combined[table_name] = _merge_rows(
                 existing + records[table_name],
@@ -154,11 +149,7 @@ def incremental_raw_to_silver(
     elif missing_tables:
         _write_state(state_path, state)
 
-    return {
-        name: silver_root / f"{name}.parquet"
-        for name in SILVER_TABLES
-    }
-
+    return {name: silver_root / f"{name}.parquet" for name in SILVER_TABLES}
 
 
 def incremental_silver_to_gold(
@@ -188,11 +179,7 @@ def incremental_silver_to_gold(
                 gold_root / f"{name}.parquet",
             )
 
-    return {
-        name: gold_root / f"{name}.parquet"
-        for name in GOLD_TABLES
-    }
-
+    return {name: gold_root / f"{name}.parquet" for name in GOLD_TABLES}
 
 
 def _snapshot_metadata(path: Path) -> dict[str, Any]:
@@ -200,9 +187,7 @@ def _snapshot_metadata(path: Path) -> dict[str, Any]:
     observed_at = row["observed_at"]
     feed_name = row["feed_name"]
     identity = f"{feed_name}|{observed_at}"
-    payload_hash = hashlib.sha256(
-        row["data_json"].encode("utf-8")
-    ).hexdigest()
+    payload_hash = hashlib.sha256(row["data_json"].encode("utf-8")).hexdigest()
 
     return {
         "path": path,
@@ -223,31 +208,20 @@ def _validate_snapshot_metadata(
         prior = seen.get(identity)
 
         if prior is not None and prior["payload_hash"] != snapshot["payload_hash"]:
-            raise ValueError(
-                f"conflicting raw snapshot identity: {identity}"
-            )
+            raise ValueError(f"conflicting raw snapshot identity: {identity}")
 
         seen[identity] = snapshot
 
 
 def _read_existing(path: Path) -> list[dict[str, Any]]:
-    return (
-        pq.ParquetFile(path).read().to_pylist()
-        if path.exists()
-        else []
-    )
+    return pq.ParquetFile(path).read().to_pylist() if path.exists() else []
 
 
 def _validate_gold_candidate(candidate: dict[str, Path]) -> None:
-    missing = [
-        name for name in GOLD_TABLES
-        if name not in candidate
-    ]
+    missing = [name for name in GOLD_TABLES if name not in candidate]
 
     if missing:
-        raise ValueError(
-            f"Gold candidate is missing tables: {', '.join(missing)}"
-        )
+        raise ValueError(f"Gold candidate is missing tables: {', '.join(missing)}")
 
     for name in GOLD_TABLES:
         path = candidate[name]
@@ -299,17 +273,11 @@ def _commit_parquet_tables(
     schemas_from: dict[str, Path] | None = None,
 ) -> None:
     root.mkdir(parents=True, exist_ok=True)
-    staging = Path(
-        tempfile.mkdtemp(prefix=".incremental-", dir=root)
-    )
+    staging = Path(tempfile.mkdtemp(prefix=".incremental-", dir=root))
 
     try:
         for name, rows in rows_by_table.items():
-            source = (
-                schemas_from[name]
-                if schemas_from
-                else root / f"{name}.parquet"
-            )
+            source = schemas_from[name] if schemas_from else root / f"{name}.parquet"
 
             if source.exists():
                 schema = pq.read_schema(source)
@@ -318,9 +286,7 @@ def _commit_parquet_tables(
                     schema = GOLD_SCHEMAS[name]
             else:
                 schema = (
-                    TABLE_SCHEMAS[name]
-                    if name in TABLE_SCHEMAS
-                    else GOLD_SCHEMAS[name]
+                    TABLE_SCHEMAS[name] if name in TABLE_SCHEMAS else GOLD_SCHEMAS[name]
                 )
 
             table = pa.Table.from_pylist(rows, schema=schema)
