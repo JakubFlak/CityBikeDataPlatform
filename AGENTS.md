@@ -2,11 +2,11 @@
 
 ## Project
 
-This repository contains a data engineering project based on
-Wrocław bike-sharing data from Nextbike GBFS and Wrocław Open Data.
-
-The project is designed as a realistic end-to-end data platform,
-starting locally and potentially evolving toward cloud architecture.
+This repository contains a Microsoft Fabric data platform for Wrocław
+bike-sharing observations from Nextbike GBFS. Fabric Data Factory orchestrates
+a notebook that writes Bronze, Silver, and Gold Parquet data to a Lakehouse in
+OneLake and refreshes a Power BI semantic model. Local Python execution remains
+available for development and testing.
 
 ## Architecture Principles
 

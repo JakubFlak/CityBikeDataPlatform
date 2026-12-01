@@ -1,9 +1,12 @@
 # Silver/Staging Model
 
-This document defines the implemented boundary between Raw GBFS snapshots
-and Gold analytical models. Silver reads only the canonical `data_json` payload
-from raw Parquet. `source_payload_json` remains an audit representation and is
-not parsed by the Silver transformation.
+This document defines the implemented boundary between Bronze GBFS snapshots
+and Gold analytical models. In Fabric, Bronze and Silver Parquet are stored
+under `Files/bronze/gbfs/` and `Files/silver/` in the `lh_citybike` Lakehouse.
+Local development uses `data/raw/` and `data/silver/`. Silver reads only the
+canonical `data_json` payload from Bronze/Raw Parquet.
+`source_payload_json` remains an audit representation and is not parsed by
+the Silver transformation.
 
 ## Lineage and temporal semantics
 
@@ -129,18 +132,17 @@ dbt models, DuckDB database, or BI model are created here. Fields not selected
 for the typed Silver columns remain available in raw Parquet for later review;
 the transformation does not invent values for omitted GBFS fields.
 
-## Running the transformation
+## Local development transformation
 
-The repeatable local transformation command is:
+The repeatable local full transformation command is:
 
 ```text
 uv run python scripts/transform_to_silver.py
 ```
 
-It reads every `data/raw/**/*.parquet` file and overwrites the deterministic
-table files under `data/silver/`. The output directory is runtime-generated and
-ignored by Git. Re-running the command over the same raw files produces the
-same table rows and schemas. This command is a full transformation tool, not
-the normal incremental pipeline; run `uv run python scripts/run_pipeline.py`
-for the complete ingestion, quality, and incremental Raw-to-Silver-to-Gold
-workflow.
+It reads every local `data/raw/**/*.parquet` file and overwrites the
+deterministic table files under `data/silver/`. Re-running the command over
+the same Raw files produces the same table rows and schemas. This is a local
+full transformation tool, not the Fabric notebook's incremental
+Bronze-to-Silver step. For the complete local ingestion, quality, and
+transformation workflow, run `uv run python scripts/run_pipeline.py`.

@@ -1,88 +1,91 @@
 # Incremental Processing
 
-The local pipeline is implemented as Python library functions and scripts.
-There is no database, cloud state store, or orchestration framework.
+## Snapshot identity and manifest
 
-## Snapshot identity and state
-
-A Raw observation is identified by:
+The Fabric notebook uses the Python package's incremental Raw-to-Silver
+processor with:
 
 ```text
-feed_name + "|" + observed_at
+Bronze: /lakehouse/default/Files/bronze/gbfs/
+Silver: /lakehouse/default/Files/silver/
+State:  /lakehouse/default/Files/silver/_incremental_state.json
 ```
 
-`observed_at` is an application-generated UTC timestamp and is also encoded
-in the Raw directory path. The Raw `data_json` payload is SHA-256 hashed in
-`data/silver/_incremental_state.json`. Replaying the same identity and hash
-is idempotent; a different payload under the same identity fails explicitly.
-The source URL is retained for lineage and is not part of the identity.
+A Bronze observation is identified by `feed_name + "|" + observed_at`.
+`observed_at` is the application-generated UTC collection time and appears
+in the snapshot directory. The processor hashes canonical `data_json` with
+SHA-256 and records the source URL and status in the manifest. The source URL
+is lineage, not part of the identity.
 
 The manifest is a processed-snapshot registry, not a time-only watermark.
-It allows feeds to have independent collection times and does not depend on
-strictly ordered arrivals. A Raw snapshot is pending if the identity is
-absent or its manifest status is incomplete.
+Feeds are collected sequentially and can have different observation times;
+the processor does not rely on strictly ordered timestamps. A new identity is
+pending. If a previously seen identity has a different payload hash, the
+processor raises an error instead of silently replacing the snapshot.
 
-## Raw-to-Silver
+## Bronze to Silver
 
-The incremental transform reads metadata for Raw files and parses only
-pending snapshots. It merges existing Silver rows using table-specific
-natural keys:
+The processor discovers Bronze Parquet snapshots, identifies unseen
+identities, and parses only pending payloads. It merges affected Silver tables
+using table-specific natural keys:
 
 - entity + `observed_at` for canonical feed tables;
-- station + vehicle type + `observed_at` for vehicle availability;
+- station + vehicle type + `observed_at` for station vehicle counts;
 - plan + tier index + `observed_at` for pricing tiers.
 
-All Silver tables are staged and atomically replaced only after successful
-materialization. The state manifest is written after the data commit. A
-failure before completion leaves the snapshots eligible for retry.
-Because each table currently uses a single Parquet file, output files are
-rewritten on commits even though only new Raw payloads require parsing.
+It stages and validates changed Silver tables before replacing them. The
+manifest is persisted after the Silver table commit. If processing fails
+before the manifest update, the snapshots remain eligible for retry. Silver
+tables are single Parquet files and are rewritten on an affected-table
+commit.
 
-## Silver-to-Gold
+The manifest status records Bronze-to-Silver processing. The Fabric notebook
+does not call the local coordinator's `mark_snapshots_complete` function
+after Gold succeeds; it is therefore not an end-to-end success checkpoint
+for the Fabric pipeline.
 
-Gold is regenerated as a complete projection from current Silver tables.
-Candidate schemas and data are staged and validated before replacement. The
-Gold stage does not merge with previous Gold outputs. This rebuild makes
-schema changes deterministic and avoids stale historical aggregates.
+## Silver to Gold
 
-Temporal matching uses the nearest feed observation within five minutes;
-missing, ambiguous, or out-of-tolerance matches fail. `observed_at_local` is
-presentation and calendar data only. UTC `observed_at` remains the snapshot
-identity and matching basis.
+Despite the function name `incremental_silver_to_gold`, the current
+implementation creates a complete deterministic projection from all current
+Silver tables on each notebook run. It does not incrementally merge Gold
+rows. Candidate Gold files are built and validated before replacement.
 
-## Normal entrypoint and transformation-only command
+Temporal matching uses the nearest feed observation within five minutes.
+Missing, ambiguous, or out-of-tolerance matches fail explicitly.
+`observed_at_local` is for presentation and calendar attributes; UTC
+`observed_at` remains the identity and matching basis.
 
-Run the complete coordinator with:
+## Local equivalent
+
+For local development, run the complete coordinator:
 
 ```powershell
 uv run python scripts/run_pipeline.py
 ```
 
-This performs ingestion and Raw quality checks before incremental
-transformations, then marks snapshots complete only after Gold succeeds.
-To transform already-collected Raw files without performing ingestion or the
-coordinator's Raw quality stage, use:
+It performs ingestion, Raw quality checks, incremental Raw-to-Silver,
+Silver-to-Gold rebuild, and local completion-state update. To process
+existing local Raw data without ingestion or the coordinator's Raw quality
+stage:
 
 ```powershell
 uv run python scripts/transform_incremental.py
 ```
 
-The command is safe to rerun: previously processed snapshots do not append
-duplicate Silver rows, and Gold is rebuilt from current Silver.
+These commands use local directories configured in `bike_data.config`; they
+do not access OneLake.
 
 ## Guarantees and limitations
 
-- Identical snapshot replay is idempotent; conflicting same-identity data
-  fails explicitly.
-- Silver writes are staged, and state is persisted after successful data
-  materialization.
-- Gold is a full deterministic projection and is replaced only after a
-  candidate build succeeds.
-- This is local single-file Parquet processing; incremental commits rewrite
-  output files.
-- The manifest and datasets are local state and must be backed up together
-  for recovery across machines.
-- There is no built-in long-term retention policy or cloud backup.
+- Replaying an identical Bronze identity and payload is idempotent.
+- Conflicting payload content under an existing identity fails explicitly.
+- Silver writes are staged, and the snapshot manifest is written after the
+  affected Silver tables are committed.
+- Gold is rebuilt as a complete projection from Silver on each run.
+- The Fabric notebook does not run the local `inspect_raw_directory` stage.
+- Bronze, Silver, Gold, and the manifest are stored in the Lakehouse, but the
+  repository does not configure backup, retention, or recovery automation.
 
 See [the architecture](ARCHITECTURE.md) and
 [orchestration details](ORCHESTRATION.md).

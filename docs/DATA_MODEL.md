@@ -1,9 +1,10 @@
 # Data Model
 
-This document describes the implemented Gold contract. Detailed source
-columns and transformation rules are in [Silver](SILVER_MODEL.md) and
-[Gold](GOLD_MODEL.md). All snapshot facts represent observed states, not
-trips or transactions.
+This document describes the implemented Gold contract stored as Parquet in
+the Fabric Lakehouse Gold layer. Local development writes the same model to
+`data/gold/`. Detailed source columns and transformation rules are in
+[Silver](SILVER_MODEL.md) and [Gold](GOLD_MODEL.md). All snapshot facts
+represent observed states, not trips or transactions.
 
 ## Dimensions
 
@@ -36,7 +37,7 @@ Snapshot facts use canonical UTC `observed_at`. Gold also stores
 
 ## Source and matching rules
 
-Raw and Silver preserve the six GBFS feeds. Silver natural keys include
+Bronze and Silver preserve the six GBFS feeds. Silver natural keys include
 `observed_at`; no snapshot is collapsed into a latest-only record.
 Gold foreign-key alignment uses nearest observations within five minutes and
 fails for missing, ambiguous, or out-of-tolerance matches. System bike totals

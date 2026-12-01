@@ -24,7 +24,7 @@ nearest such observation.
 ## KPI catalogue
 
 The definitions below follow the measures in
-`dashboard/Dashboard.SemanticModel/definition/tables/_Measures.tmdl` and the
+`fabric/Dashboard.SemanticModel/definition/tables/_Measures.tmdl` and the
 Gold generation in `src/bike_data/gold.py`. Filter context matters: report
 date, period, grain, region, and station selections affect measures where the
 model relationships permit those filters.

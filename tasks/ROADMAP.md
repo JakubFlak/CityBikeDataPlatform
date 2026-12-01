@@ -1,71 +1,63 @@
-# Project Roadmap
+# Roadmap
 
-## Completed: local v1.0
+## Current implementation
 
-The local portfolio baseline is implemented: GBFS feed discovery and Raw
-snapshot collection, Raw quality checks, typed and incremental Silver,
-deterministic Gold analytics, a Power BI PBIP report, local Windows scheduling
-artifacts, and automated tests/CI. See the [technical README](../README.md)
-and [project overview](../docs/PROJECT_OVERVIEW.md).
+The repository contains a Microsoft Fabric implementation for the Nextbike
+Wrocław GBFS pipeline. Fabric Data Factory runs the notebook in
+`fabric/nb_bronze_gbfs_ingestion.Notebook`, which writes Bronze, Silver, and
+Gold Parquet data to the `lh_citybike` Lakehouse. The checked-in pipeline
+definition then requests a Power BI semantic-model refresh.
 
-DuckDB, dbt, Docker, Airflow, authoritative trip ingestion, and cloud services
-are not part of this implementation. The project does not infer trip records
-from GBFS observations.
+Bronze-to-Silver processing uses a snapshot manifest in the Lakehouse. Gold
+is currently rebuilt as a complete projection from Silver; it is not an
+incremental merge. The checked-in schedule defines hourly execution through
+31 December 2026. Its live registration, item bindings, and successful run
+history must be verified in the Fabric workspace.
 
-## v2.0: cloud evolution
+GitHub Actions runs code-quality checks and tests only. It does not deploy
+Fabric items. The local Python pipeline remains available for development
+and testing.
 
-I plan to evaluate a cloud evolution for v2.0. The items below describe
-direction, not implemented services or a final architecture. I intend to
-preserve the Raw/Silver/Gold separation and select services only when
-requirements, cost, and operational ownership justify them.
+## Follow-up work to evaluate
 
-1. **Set requirements and service-selection criteria**
-   - I will define collection frequency, retention, recovery objectives, expected
-     data volume, refresh latency, access model, and budget.
-   - I will compare Azure Data Lake Storage Gen2 / Blob Storage with Microsoft Fabric
-     OneLake/Lakehouse based on data-lake control, Power BI integration,
-     licensing, governance, and cost.
-   - I will select a database or compute engine only after the workload and
-     consumption needs are established.
-2. **Design cloud data layout**
-   - I plan to preserve source payloads in an append-oriented Raw zone.
-   - I will define partitioning, formats, schema evolution, lifecycle retention,
-     backups, and access controls for Raw/Silver/Gold.
-   - I will document how the local manifest and idempotent snapshot identity map to
-     cloud state.
-3. **Choose execution and orchestration**
-   - I plan to reuse the existing Python pipeline and decide whether a
-     scheduled container/job, Azure Functions, Data Factory, or Fabric
-     orchestration best fits runtime duration, operational ownership, and
-     cost.
-   - I will define retries, idempotency, concurrency limits, replay, and failure
-     recovery; keep live ingestion outside CI test jobs.
-4. **Configuration, secrets, and access**
-   - I plan to move environment-specific settings out of source control.
-   - I will prefer managed identity and least privilege; use Key Vault only where
-     secrets are required.
-   - I will separate development and production data/resource access.
-5. **Observability and operations**
-   - I plan to add structured run status, feed freshness and quality metrics, error
-     classification, actionable alerts, retention/backup controls, and
-     resource budgets.
-   - I will verify data recovery and document support ownership before relying on
-     the pipeline operationally.
-6. **Power BI integration**
-   - I will choose a Gold serving format supported by the selected architecture.
-   - I plan to replace machine-local `File.Contents` paths with an appropriate managed
-     connection and refresh configuration.
-   - I will validate semantic relationships, KPI definitions, permissions, refresh
-     behavior, and licensing with the target service.
-7. **CI/CD**
-   - I plan to continue using GitHub for source, documentation, pull requests, and
-     automated tests even if runtime and data move to cloud services.
-   - I will add environment-protected deployment workflows, identity-based
-     authentication, infrastructure/configuration review, and rollback
-     strategy after selecting the cloud target.
+These are proposed operational improvements, not implemented capabilities or
+committed architecture decisions.
 
-## Guiding principle
+1. **Verify and maintain Fabric bindings**
+   - Confirm notebook and semantic-model references in the target workspace;
+     the checked-in pipeline JSON contains zero UUID values for these
+     references.
+   - Verify the deployed schedule and extend its current end date if hourly
+     collection is still required.
+2. **Review pipeline quality and state**
+   - Decide whether Fabric execution should run the local coordinator's
+     broader Raw quality checks; the current notebook does not call
+     `inspect_raw_directory`.
+   - Document and test recovery of Bronze data, Silver tables, and
+     `_incremental_state.json` together.
+3. **Define operational requirements**
+   - Set retention, recovery objectives, expected volume, refresh latency,
+     access model, and budget before adding services or operational controls.
+4. **Evaluate observability and resilience**
+   - Assess actionable run status, failure notification, feed freshness,
+     monitoring, backup, retention, retries, and recovery against those
+     requirements. None should be assumed to exist based on the checked-in
+     definitions.
+5. **Review Power BI semantics and access**
+   - Validate the OneLake source bindings, refresh behavior, permissions, KPI
+     definitions, and licensing in the target workspace.
+6. **Consider deployment automation**
+   - GitHub Actions currently runs tests and Ruff checks. Evaluate a separate,
+     environment-protected Fabric deployment workflow only if deployment
+     automation is required and its identity, approval, and rollback approach
+     are defined.
+7. **Measure before optimizing**
+   - Measure notebook and refresh behavior with representative workloads
+     before changing storage layout, compute sizing, or Gold rebuild behavior.
 
-I will treat cloud migration as an evaluation and staged design effort. I
-will not select Azure/Fabric services from a technology checklist or describe
-planned capabilities as complete until I have implemented and validated them.
+## Scope boundaries
+
+The project does not ingest authoritative Wrocław Open Data trips or infer
+rides from GBFS state changes. It does not currently use the checked-in SQL
+Warehouse scaffold in the notebook-to-report path. DuckDB, dbt, Docker, and
+Airflow are not runtime dependencies.

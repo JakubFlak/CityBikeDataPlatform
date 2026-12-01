@@ -1,99 +1,151 @@
 # Architecture
 
-## Implemented local v1.0
+## Current cloud implementation
 
-The project is a local Python and Parquet data platform. It collects observed
-Wrocław Nextbike GBFS states and generates a Power BI-ready Gold model.
-Snapshots do not represent trips or utilization.
+The primary execution path is Microsoft Fabric. A Data Factory pipeline runs
+a Fabric notebook that uses the `bike_data` Python package to collect
+Nextbike Wrocław GBFS observations and transform them in the `lh_citybike`
+Lakehouse. Power BI reads the Gold Parquet files from OneLake.
 
 ```mermaid
 flowchart LR
-    GBFS[Nextbike GBFS]
-    Py[Python ingestion]
-    Raw[Raw Parquet]
-    QA[Raw quality validation]
-    Silver[Incremental Silver Parquet]
-    Gold[Gold Parquet projection]
-    BI[Power BI PBIP]
-    GBFS --> Py --> Raw --> QA --> Silver --> Gold --> BI
+    GBFS[Nextbike GBFS discovery and feeds]
+    ADF[Fabric Data Factory pipeline]
+    NB[Fabric notebook]
+    Pkg[bike_data Python package 0.1.1]
+    Bronze[Lakehouse Bronze<br/>raw GBFS Parquet]
+    Silver[Lakehouse Silver<br/>typed Parquet + snapshot manifest]
+    Gold[Lakehouse Gold<br/>analytics-ready Parquet]
+    Model[Power BI semantic model]
+    Report[Power BI report]
+    CI[GitHub Actions CI<br/>tests + Ruff]
+
+    GBFS --> NB
+    ADF -->|runs| NB
+    Pkg -->|imported by| NB
+    NB --> Bronze
+    Bronze -->|unseen snapshots| Silver
+    Silver -->|complete projection| Gold
+    Gold --> Model --> Report
+    NB -->|success| ADF
+    ADF -->|then refreshes| Model
+    CI -.->|tests package only| Pkg
 ```
 
-The one-shot coordinator is `scripts/run_pipeline.py`. It performs ingestion,
-Raw validation, incremental Raw-to-Silver processing, complete
-Silver-to-Gold transformation, output row counts, and manifest completion.
-The relevant implementation is in `src/bike_data/`.
+GitHub Actions validates code and does not deploy Fabric items or orchestrate
+data collection.
 
-## Layer responsibilities
+## Fabric components and storage
 
-### Raw
+The repository versions these Fabric items under `../fabric/`:
 
-Raw retains the original provider envelope and payload together with feed
-identity, source URL, and application-generated UTC `observed_at`. One file
-contains one row for one feed observation. Raw is append-oriented local
-history and can be reprocessed. It is not committed to Git.
+| Component | Responsibility |
+| --- | --- |
+| `lh_citybike.Lakehouse` | Lakehouse item, with files stored in OneLake. |
+| `env_citybike.Environment` | Spark environment with the `bike_data` 0.1.1 wheel. |
+| `nb_bronze_gbfs_ingestion.Notebook` | Ingests GBFS and runs Bronze-to-Silver and Silver-to-Gold transformations. |
+| `pl_citybike_hourly.DataPipeline` | Runs the notebook, then requests a semantic-model refresh. |
+| `Dashboard.SemanticModel` | Imports Gold Parquet from OneLake. |
+| `Dashboard.Report` | Three-page Power BI report. |
+
+The notebook writes to:
+
+```text
+/lakehouse/default/Files/bronze/gbfs/
+/lakehouse/default/Files/silver/
+/lakehouse/default/Files/gold/
+```
+
+The semantic model definitions reference OneLake paths under
+`CityBike-Dev/lh_citybike.Lakehouse/Files/gold/`. The repository also contains
+a SQL Warehouse project scaffold, but it is not referenced by the notebook,
+pipeline, or semantic model data path.
+
+## Medallion layers
+
+### Bronze
+
+Bronze preserves the provider feed envelope and payload as Parquet snapshots.
+The grain is one row per feed observation. The application-generated
+`observed_at` is the canonical UTC observation time; provider `last_updated`
+is source metadata. In Fabric, the notebook writes under
+`Files/bronze/gbfs/<feed_name>/`.
 
 ### Silver
 
-Silver parses canonical `data_json` into typed, lineage-bearing tables.
-Snapshot history is preserved by entity-plus-observation keys.
-Station vehicle-type counts and pricing tiers are separate child tables.
-`data/silver/_incremental_state.json` records processed snapshot identities.
+Silver parses canonical `data_json` into typed, lineage-bearing Parquet
+tables. Entity and observation time remain in the natural keys. Nested
+station vehicle availability and pricing tiers are separate child tables.
+The notebook stores the incremental snapshot manifest at
+`Files/silver/_incremental_state.json`.
 
 ### Gold
 
-Gold is a deterministic analytical projection rebuilt from all current Silver
-tables. It contains temporal snapshot dimensions, station availability,
-station/vehicle availability, visible-bike snapshots, and one system
-availability row per station-status observation time. `observed_at` is UTC
-identity; `observed_at_local` is its `Europe/Warsaw` presentation value.
+Gold contains snapshot dimensions, station and vehicle availability facts,
+visible-bike snapshots, and a system-level availability aggregate. Its
+grain and KPI semantics are described in [the data model](DATA_MODEL.md)
+and [the Gold model](GOLD_MODEL.md). The current implementation rebuilds
+Gold as a complete deterministic projection from Silver on every notebook
+run; it does not incrementally merge Gold rows.
 
-### Power BI
+## Processing and time semantics
 
-The PBIP report imports Gold Parquet and has System Overview, Station
-Analysis, and Bikes Analysis pages. Its Power Query sources currently use
-absolute paths specific to the developer's checkout. See
-[the model guide](POWER_BI_MODEL.md) and
-[KPI semantics](POWER_BI_ANALYTICS.md).
+The Fabric notebook runs three steps: ingest GBFS to Bronze, process unseen
+Bronze snapshots into Silver, and rebuild Gold from Silver. Snapshot identity
+for incremental Bronze-to-Silver processing is `feed_name + observed_at`;
+the manifest also stores a SHA-256 payload hash.
 
-## Data flow and temporal behavior
+Feeds are fetched sequentially, so their observation timestamps may differ.
+Gold joins related feed observations to the nearest timestamp within a
+five-minute tolerance. Missing, ambiguous, or out-of-tolerance matches fail.
+This is not event reconstruction and does not infer trips.
 
-```text
-GBFS discovery and six feeds
-  -> Raw snapshots and quality inspection
-  -> incremental Raw-to-Silver
-  -> complete Silver-to-Gold projection
-  -> Power BI import
+The Fabric notebook does not call the local coordinator's
+`inspect_raw_directory` quality stage. Ingestion validates feed responses and
+the transformations validate data needed for their outputs; the broader
+Raw-file inspection is available in the local pipeline.
+
+## Orchestration and schedule
+
+The checked-in Fabric pipeline definition runs the notebook and, after
+successful completion, a transactional semantic-model refresh. Its checked-in
+schedule declares an hourly interval in `Central European Standard Time`
+from 30 November through 31 December 2026.
+
+The repository definition is not proof of current workspace registration,
+schedule state, or successful run history. The pipeline JSON contains a
+zero UUID for the notebook workspace and a zero UUID for the semantic-model
+group. Verify the actual bindings in Fabric before importing or re-deploying
+the items. Review the schedule before its configured end date.
+
+## Local development and CI
+
+The repository-root Python coordinator remains available for development and
+testing. It uses local `data/raw`, `data/silver`, and `data/gold` directories,
+performs Raw quality inspection, and runs the same package transformations:
+
+```powershell
+uv run python scripts/run_pipeline.py
 ```
 
-Each feed is retrieved sequentially, so feed `observed_at` values in a
-collection cycle are not guaranteed to match exactly. Gold uses a nearest
-temporal join with a five-minute tolerance where feed alignment is required;
-missing, ambiguous, or out-of-tolerance matches fail explicitly. This is not
-event reconstruction.
+See [local development and orchestration](ORCHESTRATION.md) for setup and
+additional commands. The local scheduler export is a separate, machine-bound
+development artifact; it is not the primary cloud schedule.
 
-## Scheduling and reliability
+`.github/workflows/ci.yml` runs pytest and Ruff on pushes and pull requests
+using Python 3.12. It does not call the live GBFS endpoint and does not deploy
+to Fabric.
 
-The pipeline itself is one-shot. The repository has an exported Windows Task
-Scheduler definition and a PowerShell wrapper that invokes it hourly and
-appends output to `logs/local_pipeline.log`. The export is tied to a machine
-path and account and does not prove that a task is registered on another
-computer.
+## Scope and limitations
 
-`.github/workflows/ci.yml` runs tests and Ruff on pushes and pull requests.
-There is no active GitHub Actions data-ingestion workflow. Data, state, and
-logs are local runtime outputs.
+- GBFS represents observed availability states, not authoritative trips,
+  demand, utilization, revenue, or customer data.
+- Processing is scheduled, not real-time.
+- Bronze-to-Silver is incremental; Silver-to-Gold is a full projection.
+- The Fabric notebook does not run the local Raw quality inspection stage.
+- The repository does not configure production monitoring, alerting, durable
+  backup/retention, or automated GitHub-to-Fabric deployment.
+- Workspace binding, schedule registration, and live refresh health require
+  verification in the Fabric service.
 
-## Deliberately not implemented
-
-The current runtime does not use DuckDB, dbt, Docker, Airflow, cloud storage,
-or a managed scheduler. It does not ingest Wrocław Open Data trips or infer
-rides from GBFS. These are not hidden runtime dependencies.
-
-## My v2.0 direction
-
-Cloud migration is not part of v1.0. For v2.0, I plan to evaluate durable
-object storage and its Raw/Silver/Gold layout, compute and orchestration
-based on measured scale, managed identity and secrets, monitoring and cost
-controls, a Power BI refresh path, and deployment automation. I also plan to
-keep GitHub for source, documentation, review, and CI/CD. See
-[my roadmap](../tasks/ROADMAP.md).
+See the [roadmap](../tasks/ROADMAP.md) for proposed follow-up work.

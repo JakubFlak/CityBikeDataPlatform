@@ -1,60 +1,107 @@
-# Local Orchestration
+# Orchestration and Development
 
-The implemented Python pipeline is a one-shot job. Scheduling is external;
-the pipeline does not run as a daemon.
+## Primary cloud execution
 
-## Execution graph
+The current cloud path is a Microsoft Fabric Data Factory pipeline:
 
 ```text
-GBFS discovery and ingestion
-    -> Raw Parquet snapshots
-    -> Raw quality validation
-    -> incremental Raw -> Silver
-    -> incremental Silver -> Gold projection
-    -> output row counts and completion-state update
+Scheduled Fabric pipeline
+    -> run Fabric GBFS notebook
+    -> ingest six GBFS feeds to Lakehouse Bronze
+    -> incrementally process unseen Bronze snapshots to Silver
+    -> rebuild Gold from all current Silver tables
+    -> on notebook success, request semantic-model refresh
 ```
 
-The repository-root entrypoint is:
+The checked-in definition is
+`fabric/pl_citybike_hourly.DataPipeline/pipeline-content.json`. It contains a
+`TridentNotebook` activity followed by a `PBISemanticModelRefresh` activity
+that depends on notebook success. The refresh is configured as transactional.
+The notebook and pipeline use the `lh_citybike` Lakehouse and Python package
+provided by the `env_citybike` environment.
+
+The checked-in schedule file
+`fabric/pl_citybike_hourly.DataPipeline/.schedules` declares an hourly
+interval in `Central European Standard Time`, with a start of
+30 November 2026 and an end of 31 December 2026. `enabled: true` in a
+repository definition does not prove that the schedule is registered or
+currently enabled in the Fabric workspace.
+
+The pipeline JSON currently has all-zero values for the notebook
+`workspaceId` and semantic-model `groupId`. Verify that Fabric resolves these
+references in the target workspace before importing or re-deploying the
+definition. The committed definitions cannot show remote run history or
+refresh health.
+
+## Fabric notebook
+
+`fabric/nb_bronze_gbfs_ingestion.Notebook/notebook-content.py` has three
+processing cells:
+
+1. Discover and retrieve the six required GBFS feeds, storing Parquet
+   snapshots in `/lakehouse/default/Files/bronze/gbfs`.
+2. Run `incremental_raw_to_silver` with
+   `/lakehouse/default/Files/silver/_incremental_state.json`.
+3. Run `incremental_silver_to_gold` from Silver into
+   `/lakehouse/default/Files/gold`.
+
+The last function rebuilds the complete Gold projection; the name does not
+mean that Gold rows are incrementally merged. The notebook does not invoke
+the local pipeline's `inspect_raw_directory` check or its final
+`mark_snapshots_complete` call. The Silver manifest therefore tracks
+Bronze-to-Silver processing, not a complete end-to-end Fabric run checkpoint.
+
+The notebook metadata binds `lh_citybike` to a Lakehouse and workspace ID.
+Confirm the live item and environment bindings in Fabric; this file records
+the repository definition only.
+
+## Local development and testing
+
+Local execution is retained for development and testing. It is not the
+primary cloud orchestration path and writes data under the local `data/`
+directory.
+
+```powershell
+uv sync --locked --dev
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+```
+
+Run the complete local pipeline manually when a local GBFS collection is
+intended:
 
 ```powershell
 uv run python scripts/run_pipeline.py
 ```
 
-Any critical-stage exception stops the run and produces a non-zero exit
-status. Silver and Gold writes are staged before replacement. Snapshots are
-marked complete only after successful Gold output.
+This command contacts the public GBFS endpoint and writes local Raw, Silver,
+Gold, and state files. The local coordinator includes Raw quality inspection,
+which is not invoked by the Fabric notebook.
 
-## Local Windows Task Scheduler
+Additional local tools:
 
-The repository contains:
+```powershell
+uv run python scripts/inspect_raw_quality.py
+uv run python scripts/transform_incremental.py
+uv run python scripts/transform_to_silver.py
+uv run python scripts/transform_to_gold.py
+uv run python scripts/validate_gold_schema.py
+```
 
-- `scripts/run_local_pipeline.ps1`, a wrapper around the local `.venv`
-  Python executable;
-- `scripts/CityBikeDataPlatform - Local Pipeline.xml`, an exported Windows
-  task definition configured for hourly repetition.
+The transformation-only commands operate on local files; they do not
+interact with the Fabric Lakehouse.
 
-The wrapper sets the project root as the working directory, creates `logs/`,
-waits 30 seconds, invokes `scripts/run_pipeline.py`, and appends stdout/stderr
-to `logs/local_pipeline.log`. It exits with the Python pipeline's status.
-The XML export contains an absolute working directory and local task
-principal, so it must be reviewed and customized before reuse. A checked-in
-export does not tell us whether the task is currently registered, enabled, or
-running on any particular host.
-
-## CI
+## GitHub Actions
 
 `.github/workflows/ci.yml` runs on pushes and pull requests. It sets up
-Python 3.12 and `uv`, installs the locked development dependencies, and runs
-pytest, Ruff lint, and Ruff format checks. CI does not call the live GBFS
-service and does not schedule data collection.
+Python 3.12, installs dependencies with `uv sync --locked --dev`, and runs
+pytest and Ruff checks. CI does not collect live GBFS data and does not
+deploy notebooks, environments, pipelines, Lakehouses, or Power BI items.
 
-There is no active `data-pipeline.yml` workflow or GitHub Actions data
-artifact persistence in the current repository. Local generated data and the
-incremental manifest remain excluded from Git.
+## Local configuration
 
-## Configuration
-
-`src/bike_data/config.py` reads these environment variables, with the shown
+The local Python commands read these environment variables, with the shown
 defaults:
 
 | Variable | Default |
@@ -64,22 +111,26 @@ defaults:
 | `BIKE_DATA_RAW_DIR` | `data/raw` |
 | `BIKE_DATA_SILVER_DIR` | `data/silver` |
 | `BIKE_DATA_GOLD_DIR` | `data/gold` |
-| `BIKE_DATA_GBFS_DISCOVERY_URL` | `https://gbfs.nextbike.net/maps/gbfs/v2/nextbike_pl/gbfs.json` |
+| `BIKE_DATA_GBFS_DISCOVERY_URL` | Nextbike Polish GBFS discovery URL |
 | `BIKE_DATA_HTTP_TIMEOUT` | `30` seconds |
 
-The current public endpoint requires no credentials.
+These are local package settings; the Fabric notebook sets its Lakehouse
+paths directly in the notebook.
 
-## Logs and limitations
+## Local Windows scheduler
 
-The PowerShell wrapper appends a timestamped run boundary, project path,
-pipeline output, and process exit code to `logs/local_pipeline.log`. Python
-logging additionally records pipeline stage and row-count events.
+The repository also contains `scripts/run_local_pipeline.ps1` and an
+exported Task Scheduler definition at
+`scripts/CityBikeDataPlatform - Local Pipeline.xml`. They use a
+machine-specific `.venv` and paths and are independent of the Fabric Data
+Factory pipeline. The wrapper waits 30 seconds, runs the local
+`scripts/run_pipeline.py`, and appends output to `logs/local_pipeline.log`.
+The exported task is configured for hourly repetition, but its registered
+state is not represented by the XML.
 
-The local schedule depends on the Windows host, account, network, installed
-`.venv`, and local paths. There is no durable remote storage, backup/retention
-service, external alerting, monitoring dashboard, or managed orchestration.
-The hourly configuration is a local task export, not a guarantee of
-continuous collection.
+## Operational boundaries
 
-See [incremental processing](INCREMENTAL_PROCESSING.md) and the
-[v2.0 roadmap](../tasks/ROADMAP.md).
+No production-grade monitoring, external alerting, durable backup/retention
+automation, or tested disaster-recovery process is configured in the
+repository. Review Fabric run history and semantic-model refresh status in
+the workspace. See [the roadmap](../tasks/ROADMAP.md) for items to evaluate.

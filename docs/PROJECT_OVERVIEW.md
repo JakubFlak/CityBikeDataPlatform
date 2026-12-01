@@ -1,191 +1,145 @@
-# CityBikeDataPlatform - analiza dostępności Wrocławskiego Roweru Miejskiego
+# CityBikeDataPlatform - Project Overview
 
-## Od snapshotów GBFS do pytań operacyjnych
+## From GBFS observations to an analytics model
 
-Zbudowałem lokalną platformę danych, która zbiera obserwacje systemu
-Wrocławskiego Roweru Miejskiego udostępniane przez Nextbike w feedach GBFS.
-Zamiast patrzeć tylko na pojedynczy stan systemu, mogę porównywać dostępność
-rowerów i stacji pomiędzy zebranymi snapshotami oraz wskazywać miejsca
-warte dalszej weryfikacji.
+CityBikeDataPlatform is a Microsoft Fabric data platform for Nextbike
+Wrocław GBFS observations. A Fabric Data Factory pipeline runs a notebook
+using the `bike_data` Python package. The notebook stores Bronze, Silver,
+and Gold Parquet data in a Lakehouse in OneLake; the pipeline definition
+then requests a Power BI semantic-model refresh.
 
-Projekt jest demonstratorem analitycznym, nie wdrożonym narzędziem
-operacyjnym. Nie dowodzi, dlaczego stacja jest pusta, czy występuje tam
-niezaspokojony popyt ani czy zmiana rozmieszczenia rowerów poprawi wyniki.
-Pokazuje natomiast, jak dane o obserwowanym stanie można zamienić w
-konkretne hipotezy do sprawdzenia przez miasto, operatora i Nextbike.
+The project demonstrates a practical cloud data-engineering workflow, not a
+production decision system. GBFS observations describe system state. They
+are not authoritative trips and do not establish demand, utilization,
+revenue, or causality.
 
-## Co może zyskać miasto i Wydział Inżynierii Miejskiej
+## Architecture
 
-Miasto może wykorzystać taką analizę jako dodatkowy kontekst przy ocenie
-rozmieszczenia stacji i planowaniu przestrzeni:
+```mermaid
+flowchart LR
+    GBFS[Nextbike GBFS]
+    ADF[Fabric Data Factory]
+    NB[Fabric notebook]
+    Pkg[bike_data Python package]
+    Bronze[OneLake Bronze]
+    Silver[OneLake Silver<br/>typed data + state]
+    Gold[OneLake Gold<br/>Parquet model]
+    BI[Power BI semantic model and report]
+    CI[GitHub Actions CI]
+    GBFS --> NB
+    ADF -->|runs| NB
+    Pkg -->|imported by| NB
+    NB --> Bronze
+    Bronze -->|unseen snapshots| Silver
+    Silver -->|complete rebuild| Gold
+    Gold --> BI
+    NB -->|activity outcome: success| ADF
+    ADF -->|next activity: refresh| BI
+    CI -.->|tests package only| Pkg
+```
 
-- porównać, które stacje były puste w większej części zebranych obserwacji;
-- sprawdzić, czy rowery zgłaszane poza stacjami skupiają się w określonych
-  rejonach;
-- wskazać lokalizacje do wizji terenowej, konsultacji z mieszkańcami lub
-  rozmowy z operatorem;
-- porównać przyszłe warianty lokalizacji stacji po zebraniu dłuższej historii
-  i dodatkowych danych.
+### Medallion layers
 
-To może pomóc ustalić, **gdzie warto zadać następne pytanie**. Sama analiza
-GBFS nie wystarcza do decyzji inwestycyjnej ani do stwierdzenia, że dana
-lokalizacja wymaga nowej stacji.
+- **Bronze** preserves the original GBFS envelope, payload, source URL, and
+  application observation time in Parquet snapshots.
+- **Silver** parses canonical `data_json` into typed, lineage-bearing tables.
+  A manifest at `Files/silver/_incremental_state.json` tracks processed
+  Bronze snapshots.
+- **Gold** contains snapshot dimensions and facts for Power BI. It is
+  rebuilt as a complete projection from Silver on every notebook run.
 
-## Co może zyskać zespół Wrocławskiego Roweru Miejskiego i operator
+Bronze-to-Silver processing is incremental. Gold is not incrementally
+merged. The local coordinator includes broader Raw-file quality inspection;
+the Fabric notebook does not invoke that stage.
 
-Dla zespołu operacyjnego raport może być punktem wyjścia do przeglądu
-rozmieszczenia rowerów i planowania testów:
+## Fabric implementation
 
-- wytypować stacje do sprawdzenia pod kątem częstego braku rowerów;
-- porównać stany stacji między wybranymi okresami i obszarami;
-- sprawdzić, czy obserwacje poza stacjami powtarzają się w tych samych
-  rejonach;
-- zaplanować ograniczony test relokacji lub uzupełniania rowerów, a następnie
-  porównać obserwacje przed i po teście.
+The repository contains Fabric item definitions under `fabric/`:
 
-Takie działania są hipotezami operacyjnymi. Snapshoty nie zawierają
-informacji o zgłoszeniach użytkowników, przejazdach, przyczynach braku
-roweru ani o wykonanych relokacjach.
+| Item | Purpose |
+| --- | --- |
+| `lh_citybike.Lakehouse` | Lakehouse used for Bronze, Silver, and Gold files in OneLake. |
+| `env_citybike.Environment` | Spark environment with the `bike_data` 0.1.1 wheel. |
+| `nb_bronze_gbfs_ingestion.Notebook` | Ingestion and Bronze/Silver/Gold processing. |
+| `pl_citybike_hourly.DataPipeline` | Notebook orchestration followed by semantic-model refresh. |
+| `Dashboard.SemanticModel` | Power BI model sourced from OneLake Gold Parquet. |
+| `Dashboard.Report` | System Overview, Station Analysis, and Bikes Analysis. |
 
-## Lokalizacje do sprawdzenia
+Notebook metadata identifies Lakehouse `lh_citybike` in workspace
+`CityBike-Dev`. The checked-in schedule defines an hourly interval in Central
+European time from 30 November through 31 December 2026. The schedule and
+pipeline JSON require live workspace verification: the file's enabled flag
+does not prove a running schedule, and the pipeline definition has zero UUID
+values for the notebook workspace and semantic-model group.
 
-Wstępna analiza zebranych obserwacji wskazała następujące stacje jako
-kandydatów do sprawdzenia pod kątem częstego stanu zerowej dostępności:
+## Data source and analytical scope
 
-1. Kosmonautów / Fieldorfa, szpital wojewódzki
-2. Kołłątaja / Podwale
-3. 3M
-4. Gajowicka
-5. Aleja Bielany
+The collector discovers six required GBFS feeds:
+`vehicle_types`, `station_information`, `station_status`,
+`free_bike_status`, `system_regions`, and `system_pricing_plans`. Feeds are
+retrieved sequentially. `observed_at` is application-generated UTC time;
+provider `last_updated` is retained as source metadata.
 
-To lista priorytetów do weryfikacji, a nie stwierdzenie, że te stacje zawsze
-są puste lub że brakuje tam rowerów z powodu popytu. Przed zmianą operacyjną
-warto porównać liczbę pustych obserwacji z liczbą wszystkich obserwacji danej
-stacji, sprawdzić pokrycie czasowe oraz rozbić wynik na dni i pory dnia.
+The Power BI report has three pages:
 
-W danych `free_bike_status` występują też obserwacje rowerów z pustym
-`station_id`. Wskazane rejony mogą być kandydatami do terenowego sprawdzenia,
-czy przydałaby się tam oficjalna stacja lub inne rozwiązanie parkowania:
+- **System Overview** - latest snapshot cards and trends for station bikes,
+  empty stations, station counts, and bikes reported outside stations.
+- **Station Analysis** - station availability comparisons and trends with
+  date, period, station, and region context.
+- **Bikes Analysis** - station e-bike composition, outside-station
+  observations, trends, and a filtered bike map.
 
-- okolice ul. Kwiatkowskiego;
-- ul. Wyścigowa;
-- okolice ul. Balonowej;
-- Wrocławski Park Przemysłowy (budynki B1/D1);
-- ul. Tęczowa;
-- ul. Mieszczańska (Kępa Mieszczańska);
-- okolice przystanku Kromera (Czajkowskiego).
+An empty station is an observed station record with exactly zero reported
+bikes. A missing record is not an empty station. A bike with a blank
+`station_id` is not counted as docked at a station. Periodic measures describe
+observations, not continuous availability. KPI definitions and known
+semantic caveats are documented in
+[Power BI analytics](POWER_BI_ANALYTICS.md).
 
-Pusty `station_id` oznacza wyłącznie, że feed nie przypisał obserwowanego
-roweru do stacji. Nie dowodzi, że rower został nieprawidłowo zaparkowany,
-że jest tam stały popyt ani że lokalizacja spełnia warunki techniczne lub
-prawne. Lista wymaga sprawdzenia na mapie i w terenie; warto też potwierdzić
-ją z operatorem i mieszkańcami.
+Wrocław Open Data trip ingestion is not implemented. GBFS snapshots cannot
+establish trip starts, destinations, or completed rentals.
 
-## Przykładowe działania, które można przetestować
+## Technology and engineering practices
 
-### 1. Pilotaż uzupełniania stacji
+- Microsoft Fabric Data Factory, Notebook, Environment, and Lakehouse.
+- OneLake storage with Parquet Bronze, Silver, and Gold data.
+- Python package `bike_data` 0.1.1 and PyArrow.
+- Power BI semantic model, DAX, and report.
+- pytest and Ruff for development checks.
+- GitHub Actions for tests and Ruff checks; no Fabric deployment workflow.
+- Local Python and `uv` workflow for development/testing.
 
-Na wybranych stacjach z listy można przetestować czasowe zwiększenie liczby
-rowerów lub zmianę planu relokacji. Przed testem warto uzgodnić z operatorem
-okres, dostępne zasoby, miernik sukcesu i stacje porównawcze. Wynik należy
-oceniać na podstawie porównywalnych okien czasowych, nie pojedynczych
-snapshotów.
+## CI and local development
 
-### 2. Wizja lokalna dla skupisk rowerów poza stacjami
+GitHub Actions runs on pushes and pull requests using Python 3.12. It runs
+pytest, Ruff lint, and Ruff format checks. It does not run live ingestion or
+deploy Fabric resources.
 
-Operator i miasto mogą zweryfikować wskazane rejony: warunki postoju,
-dostępność przestrzeni publicznej, istniejące stacje, połączenia piesze i
-rowerowe oraz możliwość bezpiecznego serwisu. Dopiero po takim przeglądzie
-można rozważyć pilotaż nowej stacji lub innego rozwiązania.
+To create a local development environment and run checks:
 
-### 3. Wspólny przegląd miejsc o niskiej dostępności
+```powershell
+uv sync --locked --dev
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+```
 
-Miasto, zespół Wrocławskiego Roweru Miejskiego i Nextbike mogą wspólnie
-przejrzeć listę miejsc, zakres i jakość danych, a następnie uzgodnić, które
-lokalizacje wymagają danych uzupełniających, inspekcji lub testu
-operacyjnego. Raport może służyć jako wspólny punkt startowy do rozmowy, nie
-jako automatyczny system dyspozytorski.
+The local full pipeline is available with
+`uv run python scripts/run_pipeline.py`. It contacts the public GBFS API and
+writes to local `data/` directories; it is not the Fabric execution path.
+See [local orchestration](ORCHESTRATION.md).
 
-### 4. Rozszerzenie analizy danymi o przejazdach i operacjach
+## Boundaries and operational caveats
 
-Jeśli dostępne będą wiarygodne dane, warto połączyć snapshoty z historią
-wypożyczeń, zgłoszeniami awarii i zapisami relokacji. Pozwoliłoby to
-sprawdzić, czy powtarzające się puste stany współwystępują z dużą liczbą
-wypożyczeń, czy rowery poza stacjami wiążą się z określonymi zakończeniami
-przejazdów i czy pilotaż zmienił uzgodnione wskaźniki. Takich analiz obecna
-wersja jeszcze nie obsługuje.
+- The pipeline is scheduled, not real-time.
+- The checked-in schedule is time-bounded and must be reviewed before its
+  configured end date.
+- The checked-in pipeline has zero UUID values for two workspace bindings;
+  verify the deployed references in Fabric.
+- No production-grade monitoring, alerting, durable backup/retention, or
+  tested recovery service is configured in the repository.
+- A SQL Warehouse project is present but is not used in the current data
+  path.
 
-## Co pokazuje raport
-
-Raport Power BI ma trzy strony:
-
-- **System Overview** - stan systemu w wybranym/najnowszym snapshotcie:
-  liczbę rowerów zgłoszonych na stacjach, liczbę obserwowanych stacji,
-  puste stacje i rowery zgłoszone poza stacjami oraz trendy snapshotów.
-- **Station Analysis** - porównanie dostępności obserwacji stacji, z
-  możliwością filtrowania według stacji, regionu i wybranego okresu.
-- **Bikes Analysis** - obserwowane rowery i typy pojazdów, udział e-bike’ów
-  w rowerach stacyjnych oraz mapę rowerów widocznych w ograniczonym zakresie
-  lokalizacji i typów.
-
-„Dostępny rower” oznacza tu wartość raportowaną przez feed w chwili
-obserwacji. „Pusta stacja” oznacza obserwowany rekord stacji z liczbą
-dostępnych rowerów równą zero. Brak rekordu nie jest liczony jako pusta
-stacja. „Free bike” z pustym `station_id` nie jest tym samym co rower
-dostępny na stacji. Wskaźniki okresowe są oparte na obserwacjach, a nie na
-ciągłym pomiarze każdej minuty ani na przejazdach. Szczegóły definicji
-znajdują się w [katalogu KPI](POWER_BI_ANALYTICS.md).
-
-## Jakie kompetencje pokazuje projekt
-
-Zbudowałem rozwiązanie end-to-end, obejmujące:
-
-- pobieranie i walidację API GBFS, obsługę błędów HTTP i ponawianie
-  przejściowych żądań;
-- zachowanie źródłowych snapshotów w Raw oraz typowanie i modelowanie danych
-  w warstwach Silver i Gold;
-- projektowanie ziarnistości tabel, kluczy, lineage i semantyki czasu UTC
-  oraz `Europe/Warsaw`;
-- przyrostowe, idempotentne przetwarzanie ze stanem pipeline’u i bezpiecznym
-  zapisem wyników;
-- kontrole jakości danych oraz testy jednostkowe i integracyjne;
-- model analityczny i raport Power BI z miarami DAX;
-- CI dla testów i Ruff oraz dokumentację uruchamiania i ograniczeń.
-
-Implementacja używa Python, PyArrow/Parquet, pytest, Ruff, GitHub Actions i
-Power BI. Obecna wersja jest lokalnym projektem portfolio, nie jest jeszcze wdrożeniem
-produkcyjnym. Testy weryfikują zachowanie kodu na przygotowanych przypadkach, 
-nie są dowodem trwałego monitoringu ani wyników operacyjnych miasta lub
-operatora.
-
-## Zakres i ograniczenia - ważne przed decyzją
-
-- GBFS opisuje stany widoczne w feedzie, nie zawiera autorytatywnej historii
-  przejazdów, popytu, klientów, przychodów ani faktycznego wykorzystania.
-- Dane i stan pipeline’u są przechowywane lokalnie, nie ma trwałego backupu,
-  monitoringu produkcyjnego ani alertów.
-- Eksport harmonogramu Windows jest skonfigurowany godzinowo, ale jego
-  faktyczna rejestracja i historia uruchomień zależą od lokalnej maszyny.
-  Taki interwał nie pokazuje zmian zachodzących między pobraniami.
-- Raport Power BI korzysta z lokalnych, bezwzględnych ścieżek do plików Gold
-  i wymaga dostosowania na innym komputerze.
-- Mapa rowerów ma filtry Power Query na zakres szerokości geograficznej i
-  dwa identyfikatory typu pojazdu; nie przedstawia pełnego, nieprzefiltrowanego
-  zbioru floty.
-- Bieżące wskaźniki wymagają przeglądu semantycznego przed użyciem jako
-  formalnych KPI. Niektóre miary różnią się obsługą wartości null, a jedna
-  miara e-bike ma niespójną nazwę. Szczegóły opisuję w
-  [dokumentacji KPI](POWER_BI_ANALYTICS.md).
-
-## Mój dalszy plan - v2.0
-
-W v2.0 planuję najpierw ustalić wymagania dotyczące częstotliwości,
-retencji, dostępności i kosztów, a następnie ocenić chmurowe przechowywanie
-danych i uruchamianie pipeline’u. Chcę też przygotować monitoring, obsługę
-błędów, bezpieczną konfigurację, połączenie Power BI z docelowym modelem
-oraz automatyzację wdrożeń. Wybór usług Azure/Fabric uzależnię od tych
-wymagań - nie jest jeszcze decyzją architektoniczną.
-
-GitHub nadal może służyć do wersjonowania kodu i dokumentacji, review oraz
-CI/CD, nawet jeśli runtime i dane zostaną przeniesione do chmury. Szczegóły
-planu są w [roadmapie v2.0](../tasks/ROADMAP.md).
+For the implementation entry point, see the [repository README](../README.md)
+and [architecture guide](ARCHITECTURE.md).

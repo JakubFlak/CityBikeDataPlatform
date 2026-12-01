@@ -1,22 +1,25 @@
 # Power BI Semantic Model
 
-## Open and refresh locally
+## Fabric source and refresh
 
-1. Install the project dependencies with `uv sync --locked --dev`.
-2. From the repository root, run `uv run python scripts/run_pipeline.py`.
-3. Open `dashboard/Dashboard.pbip` in Power BI Desktop.
-4. Refresh the model.
+The versioned Power BI items are:
 
-The Power Query expressions in
-`dashboard/Dashboard.SemanticModel/definition/expressions.tmdl` and table
-definitions use absolute `File.Contents` paths rooted at
-`C:\Users\WIZBOX\Desktop\Projects\CityBikeDataPlatform\data\gold`. Refresh
-on another checkout or computer requires changing these paths. The Power BI
-project is not portable by cloning alone.
+- Report: `fabric/Dashboard.Report/`
+- Semantic model: `fabric/Dashboard.SemanticModel/`
+
+The semantic model reads Gold Parquet from OneLake using
+`AzureStorage.DataLake` expressions. The checked-in paths point to
+`CityBike-Dev/lh_citybike.Lakehouse/Files/gold/`. A different workspace or
+Lakehouse requires updating or rebinding those sources.
+
+The Fabric Data Factory pipeline definition requests a transactional
+semantic-model refresh after the notebook succeeds. Its committed refresh
+activity contains an all-zero `groupId`; verify the live binding in Fabric.
+The repository does not establish whether the refresh has run successfully.
 
 ## Imported Gold model
 
-The semantic model imports Gold, not Raw or Silver. Its core tables are:
+The semantic model imports Gold, not Bronze or Silver. Its core tables are:
 
 | Table | Role | Grain |
 | --- | --- | --- |
@@ -32,7 +35,7 @@ The semantic model imports Gold, not Raw or Silver. Its core tables are:
 | `Date Period Selector` | Calculated date-period table. | Date + period + grain category. |
 
 The underlying snapshot dimensions (`dim_station`, `dim_vehicle_type`, and
-`dim_region`) remain present for shaping/lineage, but the report uses
+`dim_region`) remain present for shaping and lineage, but the report uses
 single-identity helper tables for its stable-ID slicers. Those helpers take
 latest descriptive values and do not provide historically versioned labels.
 Pricing dimensions are not central to the three-page report.
@@ -91,11 +94,12 @@ labels. For example, an aggregate over several selected timestamps is a sum
 of snapshot observations unless its DAX explicitly selects one timestamp or
 averages the intended snapshot grain.
 
-## Not implemented
+## Not implemented or not verified
 
-The semantic model has no trip fact, demand or utilization measures, cloud
-refresh configuration, parameterized Gold paths, or deployment automation.
-Historical station and other entity labels use latest-identity helpers
-rather than exact temporal surrogate keys. See
-[the architecture](ARCHITECTURE.md) and
-[v2.0 roadmap](../tasks/ROADMAP.md).
+The semantic model has no trip fact, demand or utilization measures, or
+parameterized workspace-independent OneLake paths. The repository does not
+configure a GitHub-to-Fabric deployment workflow. Workspace bindings,
+permissions, and refresh health must be verified in Fabric. Historical
+station and other entity labels use latest-identity helpers rather than exact
+temporal surrogate keys. See [the architecture](ARCHITECTURE.md) and
+[roadmap](../tasks/ROADMAP.md).

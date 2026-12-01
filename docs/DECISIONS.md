@@ -1,57 +1,61 @@
 # Architecture Decisions
 
-This file preserves the project's decision history while distinguishing
-implemented choices from proposals that were never adopted.
+This file records implemented choices and distinguishes them from future
+proposals. Local v1 choices are retained as history; the current primary
+execution path is Microsoft Fabric.
 
-## ADR-001 - Preserve Raw snapshots in Parquet
+## ADR-001 - Preserve source snapshots in Parquet
 
 **Status: Accepted and implemented.**
 
-Raw observations are stored as Parquet snapshots to preserve source payloads
-and support deterministic local reprocessing without requiring a database.
-Parquet is a file format here; it does not imply DuckDB is used.
+The pipeline preserves GBFS observations as Parquet snapshots in the
+Lakehouse Bronze layer. The same Python package can also write local Raw
+snapshots during development. Preserving source payloads supports lineage and
+reprocessing; Parquet does not imply use of DuckDB.
 
 ## ADR-002 - Start with local infrastructure
 
-**Status: Accepted and implemented for v1.0.**
+**Status: Implemented historically for local v1.**
 
-The pipeline uses local Python and Parquet because the portfolio project does
-not require cloud-scale infrastructure. Local data/state durability, machine
-availability, and Power BI path portability remain limitations.
+The initial implementation used local Python and Parquet. Local execution
+remains available for development and tests, but it is no longer the primary
+cloud execution architecture. The current Fabric path is documented in
+[the architecture guide](ARCHITECTURE.md).
 
 ## ADR-003 - Use Python for GBFS ingestion and transformations
 
 **Status: Accepted and implemented.**
 
-Python handles feed discovery, HTTP retrieval, envelope validation, snapshot
-storage, quality checks, and Raw/Silver/Gold transformations. `uv` manages
-dependencies; `pytest` and Ruff provide validation.
+The `bike_data` package handles feed discovery, HTTP retrieval, response
+validation, snapshot storage, and Raw/Bronze-to-Silver-to-Gold
+transformations. The same package is installed in the Fabric environment as
+wheel version 0.1.1 and is used by local development commands. `uv`, pytest,
+and Ruff support local development and CI.
 
-## ADR-004 - Approximately one-minute GBFS polling
+## ADR-004 - Schedule collection hourly
 
-**Status: Proposed; not the implemented schedule.**
+**Status: Configured in the repository; live workspace state must be verified.**
 
-One-minute polling was considered because feeds can refresh frequently, but
-the checked-in Windows Task Scheduler export is configured for hourly runs.
-The actual task registration and current collection cadence depend on the
-local Windows machine. GBFS polling cadence does not guarantee trip
-reconstruction.
+The Fabric Data Factory schedule definition specifies an hourly interval in
+Central European time and currently ends on 31 December 2026. A separate
+Windows Task Scheduler export remains as a local development artifact. Neither
+checked-in definition proves the live schedule is registered or has run
+successfully. GBFS polling does not reconstruct trips.
 
-## ADR-005 - DuckDB as initial analytical database
+## ADR-005 - DuckDB as analytical database
 
-**Status: Not implemented; superseded by local Parquet transformations.**
+**Status: Not implemented.**
 
-The current code reads and writes Parquet through Python/PyArrow and does not
-use DuckDB. Retaining this historical proposal does not make DuckDB a
-dependency or a current architecture decision.
+The current transformations read and write Parquet using Python/PyArrow.
+DuckDB is not a runtime dependency.
 
 ## ADR-006 - dbt for analytical transformations
 
-**Status: Not implemented; superseded by Python transformations.**
+**Status: Not implemented.**
 
-The current project does not use dbt. Typed Silver and deterministic Gold
-transformations are implemented in Python. A future SQL transformation tool
-would require an explicit need and a documented design decision.
+Typed Silver and deterministic Gold transformations are implemented in
+Python. The repository's Warehouse SQL project is not used in the active
+notebook-to-report path.
 
 ## ADR-007 - Do not treat GBFS snapshots as authoritative trips
 
@@ -66,15 +70,37 @@ authoritative source facts.
 
 **Status: Accepted and implemented.**
 
-Raw preserves source snapshots, Silver contains typed source records, and
+Bronze preserves source snapshots, Silver contains typed source records, and
 Gold contains analytical tables. This separation supports auditability and
-reprocessing without overwriting the original provider payload.
+reprocessing without overwriting original provider payloads.
+
+## ADR-009 - Use Microsoft Fabric for the cloud execution path
+
+**Status: Implemented in the repository's Fabric item definitions.**
+
+The checked-in implementation contains a Lakehouse, a Fabric environment
+with the `bike_data` wheel, a notebook, a Data Factory pipeline, a schedule
+definition, a semantic model, and a report. The pipeline definition runs the
+notebook and then requests a semantic-model refresh. These files do not prove
+remote workspace bindings, schedule registration, successful run history,
+or refresh health. The pipeline JSON also contains zero UUID values for the
+notebook workspace and semantic-model group; verify the live bindings.
+
+Bronze-to-Silver is incremental using a manifest in the Lakehouse. The
+notebook rebuilds the complete Gold projection from Silver on each run.
+
+## ADR-010 - Keep GitHub Actions focused on CI
+
+**Status: Accepted and implemented.**
+
+The current GitHub Actions workflow runs tests and Ruff checks on pushes and
+pull requests. It does not deploy Fabric items or schedule data collection.
 
 ## Future decisions
 
-No Azure/Fabric service or cloud runtime has been selected. v2.0 must evaluate
-storage, compute/orchestration, identity and secrets, monitoring, costs,
-Power BI refresh, and deployment automation against concrete requirements.
-GitHub remains a potential code, documentation, review, and CI/CD platform
-even if runtime and datasets move to cloud services. See
+Potential follow-up decisions include operational monitoring and alerting,
+durable backup and retention, recovery objectives, workspace access and
+identity, schedule maintenance, Gold rebuild strategy, and whether to add a
+Fabric deployment workflow. Evaluate these against explicit requirements
+before adding services or claiming operational capabilities. See
 [the roadmap](../tasks/ROADMAP.md).

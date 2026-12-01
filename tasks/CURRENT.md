@@ -2,35 +2,49 @@
 
 ## Task
 
-Local v1.0 documentation and repository cleanup
+Refresh repository documentation to reflect the Microsoft Fabric
+implementation.
 
 ## Status
 
-Documentation and repository audit completed; pending human review.
+Documentation updated and validated; pending human review.
 
 ## Completed
 
-- Audited the Python pipeline, scripts, tests, CI workflow, Power BI PBIP
-  model/report, local scheduler export, Markdown documents, and repository
-  ignore rules.
-- Updated the technical README, architecture/model/source/operations
-  documentation, KPI semantics, Power BI guidance, and recruiter-facing
-  project overview to reflect the current local implementation.
-- Reframed DuckDB/dbt and cloud features as unimplemented proposals and
-  documented a conditional v2.0 roadmap.
-- Preserved the existing DAX working-tree edits and all local data/state/log
-  artifacts. No files were removed because no candidate was confirmed safe to
-  delete.
-- Added ignore rules for virtual environments, caches, coverage outputs, and
-  environment files while preserving `.env.example`.
-- Confirmed 56 tests pass on the available Python 3.14.4 virtual environment;
-  Ruff lint and format checks pass. Markdown local links/fences and
-  `git diff --check` pass.
+- Reviewed all Markdown files in the repository and the current Fabric,
+  notebook, Lakehouse, Power BI, package, and CI definitions.
+- Reframed the main README and supporting documentation around the Fabric
+  Data Factory, notebook, OneLake Bronze/Silver/Gold layers, and Power BI
+  refresh path.
+- Documented local execution as a development/testing option and GitHub
+  Actions as CI only, not Fabric deployment.
+- Preserved technical table grains and KPI caveats.
+- Corrected the documentation to state that Bronze-to-Silver is incremental
+  while Silver-to-Gold is a complete rebuild, and that the Fabric notebook
+  does not invoke the local Raw quality inspection.
+- Retained the existing task, model, and Fabric documentation files; no
+  documentation files were removed.
 
-## Validation note
+## Verified implementation caveats
 
-The requested `uv run` commands could not be invoked because `uv` is not
-available in PATH. The same pytest and Ruff checks were run using the existing
-`.venv` executables without changing dependencies. CI is configured for
-Python 3.12. No live pipeline run was started, so local generated data and
-Power BI refresh state were not changed by validation.
+- The checked-in Fabric schedule declares hourly execution through
+  31 December 2026; its live registration and run history require workspace
+  verification.
+- The pipeline JSON contains zero UUID values for notebook workspace and
+  semantic-model group bindings.
+- The repository does not configure GitHub-to-Fabric deployment, production
+  monitoring, alerting, durable backup/retention, or tested disaster
+  recovery.
+- The SQL Warehouse project is present but is not referenced by the current
+  notebook-to-report path.
+
+## Validation
+
+- Checked all 18 tracked Markdown files for internal links and code fences.
+- Checked 42 internal links and 34 inline repository paths; all targets exist.
+- Checked all four Mermaid blocks for declarations and defined edge endpoints.
+- Searched for obsolete `dashboard/` paths and local-only architecture
+  statements; none remain outside clearly labeled historical/local contexts.
+- `git diff --check` passes.
+- No pipeline, live ingestion, tests, package build, or production data
+  operation was run for this documentation-only task.

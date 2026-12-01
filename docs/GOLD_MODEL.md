@@ -1,8 +1,9 @@
 # Gold Analytical Model
 
-Gold is a deterministic analytical projection of Silver Parquet. Its tables
-represent observed states and are not rides, trips, utilization, or customer
-events.
+Gold is a deterministic analytical projection of Silver Parquet. In Fabric,
+the notebook writes its tables to `lh_citybike` Lakehouse
+`Files/gold/`; local development writes to `data/gold/`. The tables represent
+observed states and are not rides, trips, utilization, or customer events.
 
 ## Time semantics
 
@@ -78,21 +79,25 @@ Rows are sorted deterministically and output tables are written as a complete
 projection from Silver. The incremental coordinator stages and validates the
 candidate Gold tables before replacing existing outputs.
 
-## Running Gold transformations
+## Gold transformations
 
-The normal full pipeline is:
+The Fabric notebook calls `incremental_silver_to_gold`, which rebuilds the
+complete Gold projection from the current Silver tables on every run. Gold
+rows are not incrementally merged.
+
+For local development, the complete pipeline is:
 
 ```powershell
 uv run python scripts/run_pipeline.py
 ```
 
-For an explicit Gold rebuild from existing Silver:
+For an explicit local Gold rebuild from existing Silver:
 
 ```powershell
 uv run python scripts/transform_to_gold.py
 ```
 
-The standalone transform is not incremental; it reads `data/silver/*.parquet`
-and writes the tables under `data/gold/`. The complete table list and grain
-are in [the data model](DATA_MODEL.md); Power BI interpretations are in
-[Power BI analytics](POWER_BI_ANALYTICS.md).
+The standalone local transform reads `data/silver/*.parquet` and writes
+under `data/gold/`; neither local command operates on OneLake. The complete
+table list and grain are in [the data model](DATA_MODEL.md); Power BI
+interpretations are in [Power BI analytics](POWER_BI_ANALYTICS.md).
