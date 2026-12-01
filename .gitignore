@@ -1,4 +1,7 @@
 data/
+build/
+dist/
+*.egg-info/
 __pycache__/
 logs/
 .venv/

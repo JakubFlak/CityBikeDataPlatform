@@ -1,4 +1,0 @@
-EVALUATE
-    SUMMARIZECOLUMNS(
-        "Station Availability Rate", [Station Availability Rate]
-    )
